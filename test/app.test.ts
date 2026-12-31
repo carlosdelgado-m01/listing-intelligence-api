@@ -1,15 +1,13 @@
 import Fastify from 'fastify';
-import type { Redis } from 'ioredis';
 import { describe, expect, it, vi } from 'vitest';
-import { buildApp } from '../src/app.js';
 import { createApiKey, generateKey, revokeApiKey } from '../src/auth/apiKey.js';
+import { Metrics } from '../src/metrics.js';
 import { authPlugin } from '../src/plugins/auth.js';
 import { createFakeStore } from './fakeStore.js';
+import { testApp } from './helpers.js';
 
-const redis = {} as Redis;
-
-function app(ping: () => Promise<unknown> = async () => [1]) {
-  return buildApp({ prisma: { ...createFakeStore(), $queryRaw: ping }, redis });
+async function app(ping?: () => Promise<unknown>) {
+  return (await testApp(ping ? { ping } : {})).server;
 }
 
 async function protectedApp(store = createFakeStore()) {
@@ -53,6 +51,88 @@ describe('public routes', () => {
       expect(res.statusCode).toBe(404);
       expect(res.json().error.code).toBe('not_found');
     }
+  });
+});
+
+describe('protected routes', () => {
+  it.each(['/v1/listings?limit=999', '/v1/deals?minScore=abc', '/v1/listings/bad%20id'])(
+    'answers 401 before validating %s',
+    async (url) => {
+      const { server, headers } = await testApp();
+      expect((await server.inject(url)).statusCode).toBe(401);
+      expect((await server.inject({ url, headers })).statusCode).toBe(400);
+    },
+  );
+});
+
+describe('request id', () => {
+  it('is generated, or echoed when the caller sends a safe one', async () => {
+    const server = await app();
+    const get = async (id?: string) =>
+      (await server.inject({ url: '/nope', headers: id ? { 'x-request-id': id } : {} })).headers[
+        'x-request-id'
+      ];
+    expect(await get()).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await get('trace-1')).toBe('trace-1');
+    expect(await get('bad value')).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe('metrics', () => {
+  it('counts by route pattern and status without leaking raw urls', async () => {
+    const { server, headers } = await testApp();
+    await server.inject({ url: '/v1/listings/one', headers });
+    await server.inject({ url: '/v1/listings/two', headers });
+    await server.inject('/unknown-path');
+    const res = await server.inject('/metrics');
+    expect(res.headers['content-type']).toContain('text/plain');
+    expect(res.body).toContain('http_requests_total{route="/v1/listings/:id",status="404"} 2\n');
+    expect(res.body).toContain('http_requests_total{route="unmatched",status="404"} 1\n');
+    expect(res.body).toContain(
+      'http_request_duration_seconds_bucket{route="/v1/listings/:id",le="+Inf"} 2\n',
+    );
+    expect(res.body).not.toContain('unknown-path');
+  });
+
+  it('renders cumulative buckets', () => {
+    const metrics = new Metrics();
+    for (const seconds of [0.004, 0.02, 9]) metrics.observe('/x', 200, seconds);
+    const text = metrics.render();
+    expect(text).toContain('_bucket{route="/x",le="0.005"} 1\n');
+    expect(text).toContain('_bucket{route="/x",le="0.025"} 2\n');
+    expect(text).toContain('_bucket{route="/x",le="5"} 2\n');
+    expect(text).toContain('_bucket{route="/x",le="+Inf"} 3\n');
+  });
+});
+
+describe('docs', () => {
+  it('publishes a described, secured schema for every route', async () => {
+    const server = await app();
+    const res = await server.inject('/openapi.json');
+    expect(res.statusCode).toBe(200);
+    const doc = res.json();
+    expect(Object.keys(doc.paths).sort()).toEqual([
+      '/healthz',
+      '/metrics',
+      '/photos/placeholder-{n}.svg',
+      '/v1/deals',
+      '/v1/listings',
+      '/v1/listings/mls/{mlsId}',
+      '/v1/listings/{id}',
+    ]);
+    expect(doc.components.securitySchemes.bearerAuth.scheme).toBe('bearer');
+    expect(Object.keys(doc.components.schemas).sort()).toEqual(['Error', 'Listing', 'Money']);
+    for (const [path, { get }] of Object.entries<{ get: Record<string, unknown> }>(doc.paths)) {
+      expect(get['description'], path).toBeTruthy();
+      expect(get['security'], path).toEqual(path.startsWith('/v1') ? [{ bearerAuth: [] }] : undefined);
+    }
+  });
+
+  it('serves the docs page without a key', async () => {
+    const server = await app();
+    const res = await server.inject('/docs/');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
   });
 });
 

@@ -37,7 +37,8 @@ const plugin: FastifyPluginAsync<AuthPluginOptions> = async (app, options) => {
 
   app.decorateRequest('apiKey', null);
 
-  app.addHook('preHandler', async (request, reply) => {
+  // onRequest runs before validation, so a bad key never learns about parameters.
+  app.addHook('onRequest', async (request, reply) => {
     const token = bearerToken(request.headers.authorization);
     const key = token === null ? null : await verifyApiKey(prisma, token);
 

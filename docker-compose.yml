@@ -35,6 +35,7 @@ services:
       LOG_LEVEL: info
       DATABASE_URL: postgresql://listing:listing@postgres:5432/listing_intelligence?schema=public
       REDIS_URL: redis://redis:6379
+      CURSOR_SECRET: local-demo-cursor-secret-change-me
     ports:
       - '3000:3000'
     depends_on:

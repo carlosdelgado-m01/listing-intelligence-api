@@ -5,9 +5,10 @@ export interface DatabasePing {
 }
 
 const statusSchema = {
+  description: 'Service status',
   type: 'object',
   required: ['status'],
-  properties: { status: { type: 'string' } },
+  properties: { status: { type: 'string', examples: ['ok'] } },
 } as const;
 
 export const healthRoutes: FastifyPluginAsync<{ prisma: DatabasePing }> = async (
@@ -16,7 +17,14 @@ export const healthRoutes: FastifyPluginAsync<{ prisma: DatabasePing }> = async 
 ) => {
   app.get(
     '/healthz',
-    { schema: { response: { 200: statusSchema, 503: statusSchema } } },
+    {
+      schema: {
+        tags: ['operations'],
+        summary: 'Health check',
+        description: 'Reports whether the API can reach its database.',
+        response: { 200: statusSchema, 503: statusSchema },
+      },
+    },
     async (request, reply) => {
       try {
         await prisma.$queryRaw`SELECT 1`;

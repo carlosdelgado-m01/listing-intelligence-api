@@ -4,6 +4,7 @@ import { z } from 'zod';
 const LOCAL_DATABASE_URL =
   'postgresql://listing:listing@localhost:5432/listing_intelligence?schema=public';
 const LOCAL_REDIS_URL = 'redis://localhost:6379';
+const LOCAL_CURSOR_SECRET = 'local-development-cursor-secret';
 
 const envSchema = z
   .object({
@@ -15,11 +16,15 @@ const envSchema = z
       .default('info'),
     DATABASE_URL: z.string().min(1).optional(),
     REDIS_URL: z.string().min(1).optional(),
+    CURSOR_SECRET: z.string().min(16).optional(),
+    CURSOR_MAX_PAGES: z.coerce.number().int().min(1).max(1000).default(10),
+    RATE_LIMIT_KEY_PER_MIN: z.coerce.number().int().min(1).default(180),
+    RATE_LIMIT_IP_PER_MIN: z.coerce.number().int().min(1).default(300),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
     // Local defaults must never be used silently in production.
-    for (const name of ['DATABASE_URL', 'REDIS_URL'] as const) {
+    for (const name of ['DATABASE_URL', 'REDIS_URL', 'CURSOR_SECRET'] as const) {
       if (env[name] === undefined) {
         ctx.addIssue({ code: 'custom', path: [name], message: 'Required in production' });
       }
@@ -33,6 +38,12 @@ export interface Config {
   logLevel: string;
   databaseUrl: string;
   redisUrl: string;
+  cursorSecret: string;
+  /** True when CURSOR_SECRET is unset and the public local default is in use. */
+  cursorSecretIsDefault: boolean;
+  cursorMaxPages: number;
+  rateLimitKeyPerMin: number;
+  rateLimitIpPerMin: number;
 }
 
 /** Reads .env when present. Variables that are already set take precedence. */
@@ -54,5 +65,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = processEnv()): Config {
     logLevel: parsed.LOG_LEVEL,
     databaseUrl: parsed.DATABASE_URL ?? LOCAL_DATABASE_URL,
     redisUrl: parsed.REDIS_URL ?? LOCAL_REDIS_URL,
+    cursorSecret: parsed.CURSOR_SECRET ?? LOCAL_CURSOR_SECRET,
+    cursorSecretIsDefault: parsed.CURSOR_SECRET === undefined,
+    cursorMaxPages: parsed.CURSOR_MAX_PAGES,
+    rateLimitKeyPerMin: parsed.RATE_LIMIT_KEY_PER_MIN,
+    rateLimitIpPerMin: parsed.RATE_LIMIT_IP_PER_MIN,
   };
 }

@@ -13,8 +13,26 @@ export function placeholderSvg(n: number): string {
   ].join('');
 }
 
+const schema = {
+  tags: ['photos'],
+  summary: 'Placeholder photo',
+  description: `Generated SVG image. Numbers 1 to ${PLACEHOLDER_PHOTO_COUNT} exist.`,
+  params: {
+    type: 'object',
+    required: ['n'],
+    properties: { n: { type: 'string', description: 'Photo number', examples: ['3'] } },
+  },
+  response: {
+    200: {
+      description: 'SVG image',
+      content: { 'image/svg+xml': { schema: { type: 'string' } } },
+    },
+    404: { description: 'No such photo', $ref: 'Error#' },
+  },
+} as const;
+
 export const photoRoutes: FastifyPluginAsync = async (app) => {
-  app.get<{ Params: { n: string } }>('/photos/placeholder-:n(^\\d+).svg', async (request, reply) => {
+  app.get<{ Params: { n: string } }>('/photos/placeholder-:n(^\\d+).svg', { schema }, async (request, reply) => {
     const n = Number(request.params.n);
     if (n < 1 || n > PLACEHOLDER_PHOTO_COUNT || String(n) !== request.params.n) {
       return reply.callNotFound();

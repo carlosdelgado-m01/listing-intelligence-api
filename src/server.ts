@@ -6,7 +6,11 @@ import { createRedis } from './redis.js';
 const config = loadConfig();
 const prisma = createPrisma(config.databaseUrl);
 const redis = createRedis(config.redisUrl);
-const app = await buildApp({ prisma, redis, logger: { level: config.logLevel } });
+const app = await buildApp({ prisma, redis, config, logger: { level: config.logLevel } });
+
+if (config.cursorSecretIsDefault) {
+  app.log.warn('CURSOR_SECRET is not set, using the insecure local default');
+}
 
 redis.on('error', (err: Error) => app.log.warn({ err }, 'redis error'));
 

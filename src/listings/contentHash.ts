@@ -19,6 +19,26 @@ export interface ListingContent {
   photoPath: string;
 }
 
+/** Drops database columns such as id and timestamps from a stored row. */
+export function pickContent(row: ListingContent): ListingContent {
+  return {
+    mlsId: row.mlsId,
+    title: row.title,
+    city: row.city,
+    community: row.community,
+    intent: row.intent,
+    type: row.type,
+    status: row.status,
+    price: row.price,
+    originalPrice: row.originalPrice,
+    beds: row.beds,
+    baths: row.baths,
+    sqft: row.sqft,
+    daysOnMarket: row.daysOnMarket,
+    photoPath: row.photoPath,
+  };
+}
+
 /** Fields are listed one by one so key order and extra keys cannot change the hash. */
 export function contentHash(listing: ListingContent): string {
   const canonical = JSON.stringify([
