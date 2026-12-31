@@ -1,13 +1,15 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { ApiError } from '../errors.js';
+import { MAX_INT } from '../schemas.js';
 
 export type FilterValue = string | number | undefined;
 
 const payloadSchema = z.strictObject({
   v: z.literal(1),
   lastId: z.string().min(1),
-  lastPrice: z.number().int(),
+  /** Outside the range of a Postgres integer the query itself would fail. */
+  lastPrice: z.number().int().min(-MAX_INT - 1).max(MAX_INT),
   /** One based number of the page this cursor fetches. */
   page: z.number().int().min(2),
   filterHash: z.string(),
@@ -68,6 +70,8 @@ export function decodeCursor(
   const parsed = payloadSchema.safeParse(json);
   if (!parsed.success || parsed.data.filterHash !== filterHash) throw invalidCursor();
 
+  // The API issues cursors up to one page past the cap, and no further.
+  if (parsed.data.page > maxPages + 1) throw invalidCursor();
   if (parsed.data.page > maxPages) {
     throw new ApiError(
       400,

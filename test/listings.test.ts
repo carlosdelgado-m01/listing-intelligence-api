@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { encodeCursor, hashFilters } from '../src/listings/cursor.js';
 import { generateListings } from '../src/seed/generate.js';
 import { makeListing, testApp } from './helpers.js';
 
@@ -57,6 +58,8 @@ describe('GET /v1/listings', () => {
     ['q=TIDE', [2, 1]],
     ['q=studio', [3]],
     ['q=tampa', [3]],
+    ['q=%20tampa%20', [3]],
+    ['city=%20Miami', [2, 1]],
     ['q=%25', []],
     ['city=mIaMi', [2, 1]],
     ['city=mia', []],
@@ -74,6 +77,11 @@ describe('GET /v1/listings', () => {
   it.each([
     'limit=0', 'limit=51', 'limit=abc', 'type=CASTLE', 'intent=sale', 'minPrice=-1',
     'minPrice=9999999999', 'minBeds=1.5', 'q=', 'q=%00', 'city=a&city=b',
+    ...['limit', 'minPrice', 'maxPrice', 'minBeds', 'minBaths'].flatMap((name) =>
+      ['Infinity', '-Infinity', '1e999'].map((value) => `${name}=${value}`),
+    ),
+    'minBaths=2147483648', 'minprice=5', 'unknown=1', 'limit=5&page=2',
+    'q=%20', 'q=%20%09%0A', 'q=%C2%A0', 'city=%20%20', 'q=%20%00', 'q=a%00',
   ])('rejects %s with a clean 400', async (query) => {
     const { get } = await testApp();
     const res = await get(`/v1/listings?${query}`);
@@ -134,6 +142,17 @@ describe('pagination', () => {
     const third = await next(second.page.nextCursor);
     expect(third.statusCode).toBe(400);
     expect(third.json().error.code).toBe('cursor_depth_exceeded');
+  });
+
+  it('rejects a signed cursor whose price does not fit the column', async () => {
+    const { get } = await testApp({ listings: catalog });
+    const cursor = encodeCursor(
+      { v: 1, lastId: 'a', lastPrice: 2 ** 31, page: 2, filterHash: hashFilters({}) },
+      'test-cursor-secret',
+    );
+    const res = await get(`/v1/listings?cursor=${cursor}`);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('invalid_cursor');
   });
 });
 

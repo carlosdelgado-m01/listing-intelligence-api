@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import type { Socket } from 'node:net';
 import Fastify, {
   type FastifyError,
   type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
 import type { ApiKeyStore } from './auth/apiKey.js';
@@ -9,6 +12,7 @@ import type { Config } from './config.js';
 import { ApiError, errorBody } from './errors.js';
 import type { ListingStore } from './listings/store.js';
 import { Metrics } from './metrics.js';
+import { clientGroup, toTrustProxy } from './net.js';
 import { authPlugin } from './plugins/auth.js';
 import { registerDocs } from './plugins/docs.js';
 import { rateLimitPlugin, type RateLimitRedis } from './plugins/rateLimit.js';
@@ -25,14 +29,51 @@ export interface AppDependencies {
   redis: RateLimitRedis;
   config: Pick<
     Config,
-    'cursorSecret' | 'cursorMaxPages' | 'rateLimitKeyPerMin' | 'rateLimitIpPerMin'
+    'cursorSecret' | 'cursorMaxPages' | 'rateLimitKeyPerMin' | 'rateLimitIpPerMin' | 'trustProxy'
   >;
   logger?: NonNullable<FastifyServerOptions['logger']>;
 }
 
+/** Time a client has to send a complete request. */
+const REQUEST_TIMEOUT_MS = 30_000;
+
 /** A caller may supply its own request id when it is safe to log and echo. */
 function requestId(header: string | string[] | undefined): string {
   return typeof header === 'string' && /^[\w.-]{1,64}$/.test(header) ? header : randomUUID();
+}
+
+/** Router failures, such as a malformed URL, happen before any hook or error handler. */
+function onRouterError(err: FastifyError, request: FastifyRequest, reply: FastifyReply): void {
+  const status = err.statusCode ?? 500;
+  reply.header('x-request-id', request.id);
+  if (status >= 400 && status < 500) {
+    reply.code(status).send(errorBody('bad_request', 'Invalid request URL'));
+    return;
+  }
+  request.log.error({ err }, 'request failed');
+  reply.code(500).send(errorBody('internal_error', 'Internal server error'));
+}
+
+/** Failures below the HTTP layer, where only the raw socket is available. */
+function onClientError(err: Error & { code?: string }, socket: Socket): void {
+  if (err.code === 'ECONNRESET' || socket.destroyed) return;
+  let status = '400 Bad Request';
+  let body = errorBody('bad_request', 'Malformed HTTP request');
+  if (err.code === 'ERR_HTTP_REQUEST_TIMEOUT') {
+    status = '408 Request Timeout';
+    body = errorBody('request_timeout', 'The request took too long to arrive');
+  } else if (err.code === 'HPE_HEADER_OVERFLOW') {
+    status = '431 Request Header Fields Too Large';
+    body = errorBody('bad_request', 'Request headers are too large');
+  }
+  const json = JSON.stringify(body);
+  if (socket.writable) {
+    socket.write(
+      `HTTP/1.1 ${status}\r\nContent-Type: application/json\r\n` +
+        `Content-Length: ${Buffer.byteLength(json)}\r\nConnection: close\r\n\r\n${json}`,
+    );
+  }
+  socket.destroy(err);
 }
 
 export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> {
@@ -40,6 +81,20 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const app = Fastify({
     logger: deps.logger ?? false,
     genReqId: (request) => requestId(request.headers['x-request-id']),
+    trustProxy: toTrustProxy(config.trustProxy),
+    requestTimeout: REQUEST_TIMEOUT_MS,
+    ajv: {
+      customOptions: {
+        // Ajv's strict mode skips minimum and maximum for Infinity after coercion.
+        // Without it the bounds apply, so every numeric parameter must have both.
+        strictNumbers: false,
+        // Unknown parameters are rejected instead of silently dropped.
+        removeAdditional: false,
+      },
+    },
+    frameworkErrors: (err, request, reply) =>
+      onRouterError(err, request as FastifyRequest, reply as unknown as FastifyReply),
+    clientErrorHandler: onClientError,
   });
   const metrics = new Metrics();
 
@@ -81,7 +136,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         redis,
         name: 'ip',
         limit: config.rateLimitIpPerMin,
-        identify: (request) => request.ip,
+        identify: (request) => clientGroup(request.ip),
       });
       // Every route registered in this scope requires a key with listings:read.
       await v1.register(authPlugin, { prisma });

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { applyFeed } from '../src/ingest/apply.js';
 import { detectChanges } from '../src/ingest/changes.js';
 import { generateFeed } from '../src/ingest/feed.js';
-import { contentHash } from '../src/listings/contentHash.js';
+import { InvalidFeedError } from '../src/ingest/validate.js';
+import { contentHash, type ListingContent } from '../src/listings/contentHash.js';
 import { generateListings } from '../src/seed/generate.js';
 import { createFakeStore } from './fakeStore.js';
 import { makeListing } from './helpers.js';
@@ -93,14 +94,57 @@ describe('applyFeed', () => {
     expect(store.events).toHaveLength(130);
   });
 
-  it('ignores repeated entries and withdrawals of unknown listings', async () => {
+  it('ignores withdrawals of unknown listings', async () => {
     const store = createFakeStore();
-    const listing = makeListing();
     const summary = await applyFeed(store, {
-      listings: [listing, listing],
+      listings: [makeListing()],
       withdrawals: ['SYN-404404'],
     });
-    expect(summary).toEqual({ created: 1, updated: 0, withdrawn: 0, unchanged: 2, events: 1 });
+    expect(summary).toEqual({ created: 1, updated: 0, withdrawn: 0, unchanged: 1, events: 1 });
     expect(store.listings).toHaveLength(1);
+  });
+});
+
+describe('feed validation', () => {
+  const good = makeListing();
+  const other = makeListing({ mlsId: 'SYN-000002' });
+
+  async function rejection(listings: ListingContent[], withdrawals: string[] = []) {
+    const store = createFakeStore([other]);
+    const before = structuredClone(store.listings);
+    const err: unknown = await applyFeed(store, { listings, withdrawals }).catch((e: unknown) => e);
+    expect(store.listings).toEqual(before);
+    expect(store.events).toEqual([]);
+    expect(err).toBeInstanceOf(InvalidFeedError);
+    return (err as InvalidFeedError).problems;
+  }
+
+  it('rejects repeated and overlapping ids before any write', async () => {
+    expect(await rejection([good, other, good])).toEqual(['SYN-000001: listed more than once']);
+    expect(await rejection([good], ['SYN-000002', 'SYN-000002'])).toEqual([
+      'SYN-000002: withdrawn more than once',
+    ]);
+    expect(await rejection([good, other], ['SYN-000002'])).toEqual([
+      'SYN-000002: both listed and withdrawn',
+    ]);
+  });
+
+  it.each<Partial<ListingContent>>([
+    { price: 0 }, { price: -1 }, { price: NaN }, { price: 2 ** 31 }, { price: 1.5 },
+    { sqft: 0 }, { beds: -1 }, { baths: 0 }, { baths: Infinity }, { daysOnMarket: -1 },
+    { originalPrice: 0 },
+  ])('rejects %o even when it comes last', async (change) => {
+    const [field = ''] = Object.keys(change);
+    const problems = await rejection([good, makeListing({ mlsId: 'SYN-000003', ...change })]);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`SYN-000003: ${field} is out of range`);
+  });
+
+  it('accepts the lowest valid values', async () => {
+    const lowest = makeListing({
+      price: 1, originalPrice: 1, beds: 0, baths: 0.5, sqft: 1, daysOnMarket: 0,
+    });
+    const summary = await applyFeed(createFakeStore(), { listings: [lowest], withdrawals: [] });
+    expect(summary.created).toBe(1);
   });
 });

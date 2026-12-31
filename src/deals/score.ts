@@ -108,7 +108,7 @@ export function dealReasons(
 }
 
 /**
- * Expects active listings only. Groups smaller than MIN_GROUP_SIZE are skipped
+ * Expects active listings only. City names are compared ignoring case. Groups smaller than MIN_GROUP_SIZE are skipped
  * because their median says little. Best score first, ties broken by id.
  */
 export function findDeals(
@@ -116,7 +116,7 @@ export function findDeals(
   { limit, minScore = DEFAULT_MIN_SCORE }: { limit: number; minScore?: number | undefined },
 ): Deal[] {
   const groups = Map.groupBy(listings, (row) =>
-    JSON.stringify([row.city, row.intent, row.type, row.beds]),
+    JSON.stringify([row.city.toLowerCase(), row.intent, row.type, row.beds]),
   );
 
   const deals: Deal[] = [];

@@ -76,4 +76,18 @@ describe('cursor', () => {
       expect.objectContaining({ statusCode: 400, code: 'cursor_depth_exceeded' }),
     );
   });
+
+  it.each([
+    { page: 12 }, { page: 1e9 }, { page: 1 }, { page: 2.5 },
+    { lastPrice: 2_147_483_648 }, { lastPrice: -2_147_483_649 }, { lastPrice: 1e300 },
+    { lastPrice: 0.5 },
+  ])('rejects a signed payload out of bounds: %j', (change) => {
+    const signed = encodeCursor({ ...payload, ...change }, options.secret);
+    expect(failure(() => decodeCursor(signed, filterHash, options))).toEqual(invalid);
+  });
+
+  it('accepts the largest Postgres integer as price', () => {
+    const signed = encodeCursor({ ...payload, lastPrice: 2_147_483_647 }, options.secret);
+    expect(decodeCursor(signed, filterHash, options).lastPrice).toBe(2_147_483_647);
+  });
 });

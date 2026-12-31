@@ -1,6 +1,7 @@
 import { pickContent, type ListingContent } from '../listings/contentHash.js';
 import { detectChanges, type ListingEvent } from './changes.js';
 import { withHash, type Feed } from './feed.js';
+import { validateFeed } from './validate.js';
 
 type StoredListing = ListingContent & { contentHash: string };
 
@@ -31,9 +32,12 @@ export interface IngestSummary {
 /**
  * Applying the same feed again changes nothing. Each listing is written in one
  * transaction with its events, so a run that stops halfway can be repeated
- * without losing or duplicating events. Runs must not overlap.
+ * without losing or duplicating events. An invalid feed is rejected before any
+ * write. Runs must not overlap: against a real database, call this inside
+ * withIngestLock.
  */
 export async function applyFeed(store: IngestStore, feed: Feed): Promise<IngestSummary> {
+  validateFeed(feed);
   const summary: IngestSummary = { created: 0, updated: 0, withdrawn: 0, unchanged: 0, events: 0 };
   const mlsIds = [...feed.listings.map((listing) => listing.mlsId), ...feed.withdrawals];
   const rows = await store.listing.findMany({ where: { mlsId: { in: mlsIds } } });

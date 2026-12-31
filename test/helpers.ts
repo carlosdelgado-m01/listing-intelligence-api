@@ -43,6 +43,7 @@ export async function testApp(
       cursorMaxPages: 10,
       rateLimitKeyPerMin: 180,
       rateLimitIpPerMin: 300,
+      trustProxy: false,
       ...options.config,
     },
     ...(options.logger ? { logger: options.logger } : {}),

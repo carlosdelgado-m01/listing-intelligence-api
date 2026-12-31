@@ -49,15 +49,15 @@ const plugin: FastifyPluginAsync<AuthPluginOptions> = async (app, options) => {
         .send(errorBody('unauthorized', 'Invalid or missing API key'));
     }
 
+    if (!hasScope(key, scope)) {
+      return reply.code(403).send(errorBody('forbidden', `Missing required scope: ${scope}`));
+    }
+
     if (shouldTouchLastUsed(key)) {
       // Not awaited on purpose: usage tracking must not delay or fail a request.
       touchLastUsed(prisma, key.id).catch((err: unknown) => {
         request.log.warn({ err, keyPrefix: key.prefix }, 'could not update lastUsedAt');
       });
-    }
-
-    if (!hasScope(key, scope)) {
-      return reply.code(403).send(errorBody('forbidden', `Missing required scope: ${scope}`));
     }
 
     request.apiKey = {

@@ -1,10 +1,18 @@
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
+import { parseTrustProxy, type TrustProxy } from './net.js';
 
 const LOCAL_DATABASE_URL =
   'postgresql://listing:listing@localhost:5432/listing_intelligence?schema=public';
 const LOCAL_REDIS_URL = 'redis://localhost:6379';
 const LOCAL_CURSOR_SECRET = 'local-development-cursor-secret';
+
+/** Published in this repository, so anyone could sign cursors with them. */
+const PUBLIC_CURSOR_SECRETS: readonly string[] = [
+  LOCAL_CURSOR_SECRET,
+  'replace-with-a-long-random-value',
+  'local-demo-cursor-secret-change-me',
+];
 
 const envSchema = z
   .object({
@@ -20,6 +28,17 @@ const envSchema = z
     CURSOR_MAX_PAGES: z.coerce.number().int().min(1).max(1000).default(10),
     RATE_LIMIT_KEY_PER_MIN: z.coerce.number().int().min(1).default(180),
     RATE_LIMIT_IP_PER_MIN: z.coerce.number().int().min(1).default(300),
+    TRUST_PROXY: z
+      .string()
+      .default('')
+      .transform((value, ctx): TrustProxy => {
+        try {
+          return parseTrustProxy(value);
+        } catch (err) {
+          ctx.addIssue({ code: 'custom', message: (err as Error).message });
+          return z.NEVER;
+        }
+      }),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
@@ -28,6 +47,13 @@ const envSchema = z
       if (env[name] === undefined) {
         ctx.addIssue({ code: 'custom', path: [name], message: 'Required in production' });
       }
+    }
+    if (env.CURSOR_SECRET !== undefined && PUBLIC_CURSOR_SECRETS.includes(env.CURSOR_SECRET)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CURSOR_SECRET'],
+        message: 'This value is public, generate one with: openssl rand -hex 32',
+      });
     }
   });
 
@@ -44,6 +70,7 @@ export interface Config {
   cursorMaxPages: number;
   rateLimitKeyPerMin: number;
   rateLimitIpPerMin: number;
+  trustProxy: TrustProxy;
 }
 
 /** Reads .env when present. Variables that are already set take precedence. */
@@ -70,5 +97,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = processEnv()): Config {
     cursorMaxPages: parsed.CURSOR_MAX_PAGES,
     rateLimitKeyPerMin: parsed.RATE_LIMIT_KEY_PER_MIN,
     rateLimitIpPerMin: parsed.RATE_LIMIT_IP_PER_MIN,
+    trustProxy: parsed.TRUST_PROXY,
   };
 }

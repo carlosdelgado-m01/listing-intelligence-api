@@ -93,6 +93,15 @@ describe('findDeals', () => {
     });
   });
 
+  it('groups city names ignoring case', () => {
+    const listings = group({ price: 280_000 }).map((listing, i) => ({
+      ...listing,
+      city: i % 2 === 0 ? 'Miami' : 'MIAMI',
+    }));
+    const [found] = findDeals(listings, { limit: 10 });
+    expect(found?.comparables.count).toBe(8);
+  });
+
   it('applies the default threshold, a custom one, the limit and the order', () => {
     const listings = [
       ...group({ price: 280_000 }),
@@ -144,6 +153,15 @@ describe('GET /v1/deals', () => {
     expect(await count('minScore=84.1')).toBe(0);
     expect(await count('minScore=0')).toBe(8);
     expect(await count('minScore=0&limit=3')).toBe(3);
-    expect((await get('/v1/deals?limit=51')).statusCode).toBe(400);
+  });
+
+  it.each([
+    'limit=51', 'limit=Infinity', 'limit=-Infinity', 'limit=1e999', 'minScore=Infinity',
+    'minScore=-Infinity', 'minScore=1e999', 'minscore=10', 'unknown=1', 'city=%20',
+  ])('rejects %s', async (query) => {
+    const { get } = await testApp({ listings });
+    const res = await get(`/v1/deals?${query}`);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('bad_request');
   });
 });

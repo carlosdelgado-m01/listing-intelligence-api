@@ -7,12 +7,15 @@ export const LISTING_STATUSES = ['ACTIVE', 'PENDING', 'CLOSED', 'WITHDRAWN'] as 
 /** Largest value of a Postgres integer column. */
 export const MAX_INT = 2_147_483_647;
 
-/** Postgres text cannot hold NUL, so it is rejected before reaching a query. */
+/**
+ * Postgres text cannot hold NUL, so it is rejected before reaching a query. At
+ * least one character must not be a space: a blank filter would match everything.
+ */
 export const TEXT_FILTER = {
   type: 'string',
   minLength: 1,
   maxLength: 100,
-  pattern: '^[^\\u0000]*$',
+  pattern: '^\\s*[^\\s\\u0000][^\\u0000]*$',
 } as const;
 
 export const LIMIT_PARAM = {

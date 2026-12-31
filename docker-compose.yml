@@ -1,4 +1,5 @@
 # Local demo stack. The credentials below are for local use only.
+# CURSOR_SECRET must be set in the environment or in .env, see .env.example.
 services:
   postgres:
     image: postgres:16-alpine
@@ -35,9 +36,10 @@ services:
       LOG_LEVEL: info
       DATABASE_URL: postgresql://listing:listing@postgres:5432/listing_intelligence?schema=public
       REDIS_URL: redis://redis:6379
-      CURSOR_SECRET: local-demo-cursor-secret-change-me
+      CURSOR_SECRET: ${CURSOR_SECRET:?set CURSOR_SECRET}
+      TRUST_PROXY: ${TRUST_PROXY:-}
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
     depends_on:
       postgres:
         condition: service_healthy

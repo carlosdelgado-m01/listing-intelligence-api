@@ -1,3 +1,4 @@
+import { connect, type AddressInfo } from 'node:net';
 import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { createApiKey, generateKey, revokeApiKey } from '../src/auth/apiKey.js';
@@ -63,6 +64,42 @@ describe('protected routes', () => {
       expect((await server.inject({ url, headers })).statusCode).toBe(400);
     },
   );
+});
+
+describe('framework errors', () => {
+  it.each([
+    ['/%zz', 400],
+    ['/v1/listings/%E0%A4%A', 400],
+    [`/v1/listings/${'a'.repeat(200)}`, 414],
+  ])('answers %s in the shared error shape', async (url, status) => {
+    const res = await (await app()).inject(url);
+    expect(res.statusCode).toBe(status);
+    expect(res.headers['content-type']).toContain('application/json');
+    expect(res.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.json()).toEqual({ error: { code: 'bad_request', message: 'Invalid request URL' } });
+  });
+
+  it('answers a broken HTTP request in the shared error shape', async () => {
+    const server = await app();
+    await server.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      expect(server.server.requestTimeout).toBe(30_000);
+      const { port } = server.server.address() as AddressInfo;
+      const answer = await new Promise<string>((resolve, reject) => {
+        let text = '';
+        const socket = connect(port, '127.0.0.1', () => socket.write('NOT HTTP\r\n\r\n'));
+        socket.on('data', (chunk) => (text += chunk.toString()));
+        socket.on('close', () => resolve(text));
+        socket.on('error', reject);
+      });
+      expect(answer).toMatch(/^HTTP\/1\.1 400 /);
+      expect(JSON.parse(answer.split('\r\n\r\n')[1] ?? '')).toEqual({
+        error: { code: 'bad_request', message: 'Malformed HTTP request' },
+      });
+    } finally {
+      await server.close();
+    }
+  });
 });
 
 describe('request id', () => {
@@ -167,6 +204,8 @@ describe('auth plugin', () => {
     const res = await get(`Bearer ${fullKey}`);
     expect(res.statusCode).toBe(403);
     expect(res.json().error.code).toBe('forbidden');
+    expect(store.touches).toBe(0);
+    expect(store.rows[0]?.lastUsedAt).toBeNull();
   });
 
   it('attaches key info without the hash and leaves other routes public', async () => {
