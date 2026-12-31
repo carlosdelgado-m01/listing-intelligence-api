@@ -1,0 +1,2 @@
+# Do not edit by hand. Records the database provider used by the migrations.
+provider = "postgresql"

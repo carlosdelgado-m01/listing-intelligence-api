@@ -1,0 +1,87 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ListingIntent {
+  SALE
+  RENT
+}
+
+enum ListingType {
+  SINGLE_FAMILY
+  CONDO
+  TOWNHOUSE
+  APARTMENT
+}
+
+enum ListingStatus {
+  ACTIVE
+  PENDING
+  CLOSED
+  WITHDRAWN
+}
+
+enum IngestEventKind {
+  CREATED
+  PRICE_CHANGED
+  STATUS_CHANGED
+  WITHDRAWN
+  UPDATED
+}
+
+model Listing {
+  id            String        @id @default(cuid())
+  /// Synthetic identifier, for example SYN-000123.
+  mlsId         String        @unique
+  title         String
+  city          String
+  community     String?
+  intent        ListingIntent
+  type          ListingType
+  status        ListingStatus
+  /// Whole US dollars. Monthly amount when intent is RENT.
+  price         Int
+  /// Whole US dollars. Null when the price never changed.
+  originalPrice Int?
+  /// Zero means studio.
+  beds          Int
+  baths         Float
+  sqft          Int
+  daysOnMarket  Int
+  photoPath     String
+  contentHash   String
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([city, intent, type, beds])
+  @@index([status])
+  @@index([price])
+}
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  name       String
+  prefix     String    @unique
+  /// SHA-256 of the full key. The key itself is never stored.
+  keyHash    String    @unique
+  scopes     String[]
+  expiresAt  DateTime?
+  revokedAt  DateTime?
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+}
+
+model IngestEvent {
+  id        String          @id @default(cuid())
+  mlsId     String
+  kind      IngestEventKind
+  detail    Json
+  createdAt DateTime        @default(now())
+
+  @@index([mlsId])
+}
