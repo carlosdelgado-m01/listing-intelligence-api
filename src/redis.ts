@@ -9,6 +9,8 @@ export function createRedis(redisUrl: string): Redis {
     lazyConnect: true,
     enableOfflineQueue: false,
     maxRetriesPerRequest: 1,
+    // Covers a server that accepts connections but stops answering.
+    commandTimeout: 500,
     retryStrategy: (attempt) => Math.min(attempt * 250, 10_000),
   });
 }
